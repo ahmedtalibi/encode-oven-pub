@@ -1,0 +1,48 @@
+name: encode-episode
+on:
+  workflow_dispatch:
+    inputs:
+      job:
+        description: "Job id (branch suffix)"
+        required: true
+jobs:
+  encode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: Decrypt job payload
+        env:
+          OVEN_PASS: ${{ secrets.OVEN_PASS }}
+        run: |
+          if [ ! -f job.tar.gz.enc ]; then
+            echo "ERROR: job.tar.gz.enc not found on this branch" >&2
+            exit 1
+          fi
+          openssl enc -d -aes-256-cbc -salt -pbkdf2 -pass env:OVEN_PASS \
+            -in job.tar.gz.enc -out job.tar.gz
+          tar -xzf job.tar.gz
+          rm -f job.tar.gz job.tar.gz.enc
+          ls -la job/
+      - name: Install ffmpeg + Arabic fonts
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-core fonts-noto-extra > /dev/null
+          mkdir -p ~/.fonts
+          cp fonts/*.ttf ~/.fonts/ 2>/dev/null || true
+          fc-cache -f > /dev/null 2>&1 || true
+          ffmpeg -version | head -1
+          pip install --quiet pillow 2>/dev/null || pip3 install --quiet pillow || true
+          python3 -c "import PIL; print('PIL ok')" || true
+          ffmpeg -hide_banner -filters 2>/dev/null | grep -E " (ass|subtitles) " || true
+      - name: Run job build
+        env:
+          JOBDIR: ${{ github.workspace }}/job
+        run: bash runner/run_job.sh job
+      - name: Upload finished episode
+        uses: actions/upload-artifact@v4
+        with:
+          name: episode-${{ inputs.job }}
+          path: job/output/
+          retention-days: 3
+          if-no-files-found: error
